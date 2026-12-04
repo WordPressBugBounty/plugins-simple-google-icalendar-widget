@@ -9,7 +9,7 @@
  * @link https://github.com/bramwaas/wordpress-plugin-wsa-simple-google-calendar-widget
  * @license http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
  * Gutenberg Block functions since v2.1.2 also used for widget.
- * Version: 3.1.0
+ * Version: 3.3.0
  * 2.6.0 improve security by following Plugin Check recommendations; Moved functions common with Joomla to top. 
    rename SimpleicalBlock to SimpleicalHelper and register widget in this class. 
    Replace echo by $secho in &$secho param a.o. in display_block, to simplify escaping output by replacing multiple echoes by one. 
@@ -25,6 +25,10 @@
  * 3.1.3 extra widget SIB_SimpleicalWidgetNNS with no namespace as frontend for standard legacy widget SimpleicalWidget 
  * 3.2.0 use (overridable) layout files to display content. Get list of layout file-names as array
  * 3.2.1. github #59 (surkum) GLOB_BRACE not present in system not based on glibc, Surkum's suggestion adopted
+ * 3.3.0 added property URL in link tag for summary  
+ * 3.3.0 Simplify code by using the same content on both the server side and the client side.
+   The title is part of the content and is rendered via JavaScript, exactly as it would be in a server-side block.
+
  */
 namespace WaasdorpSoekhan\WP\Plugin\SimpleGoogleIcalendarWidget;
 // no direct access
@@ -41,6 +45,7 @@ class SimpleicalHelper
  */
     static $allowed_tags_sum = [
         'a',
+        'a URL',
         'b',
         'div',
         'h1',
@@ -172,52 +177,76 @@ class SimpleicalHelper
         }
         if  (empty($block_attributes['tag_title']))  $block_attributes['tag_title'] = 'h3';
         if (!empty($block_attributes['title_collapse_toggle'])){
-            $block_attributes['title'] = ('<a data-toggle="collapse" data-bs-toggle="collapse" href="#lg' .$block_attributes['anchorId'] . '" role="button" aria-expanded="'.(('collapse' == $block_attributes['title_collapse_toggle'])?'false':'true').'" aria-controls="collapseMod">' . $block_attributes['title'] . '</a>');
+            $block_attributes['title'] = ('<a data-toggle="collapse" data-bs-toggle="collapse" href="#lg' .esc_attr($block_attributes['anchorId']) . '" role="button" aria-expanded="'.(('collapse' == $block_attributes['title_collapse_toggle'])?'false':'true').'" aria-controls="collapseMod">' . wp_kses_post($block_attributes['title']) . '</a>');
         }
         $titlenode = '<' . $block_attributes['tag_title'] 
             .' class="widget-title block-title" data-sib-t="true">'
             . $block_attributes['title']
             . '</' . $block_attributes['tag_title'] . '>';
             
-            $secho = '';
-            switch ($block_attributes['wptype']) {
-                case 'REST_t':
+        $secho = '';
+        $wrapperattr = 'class="wp-block-simplegoogleicalenderwidget-simple-ical-block"'; // hardcoded untill (is_wp_version_compatible('5.6')) ? get_block_wrapper_attributes() : '';
+        if (! empty($block_attributes['tag_sum'])) {
+            $l = explode(' ', $block_attributes['tag_sum'], 2);
+            $block_attributes['tag_sum'] = $l[0];
+            $block_attributes['tag_sum_a1'] = trim(($l[1]) ?? '');
+        }
+        switch ($block_attributes['wptype']) {
+            case 'block':
+            case 'ssr':
+                // Block rendered serverside, or in admin via serversiderenderer
+                $secho .= sprintf($block_attributes['before_widget'], ($block_attributes['anchorId'] . '" data-sib-id="' . $block_attributes['sibid']), $wrapperattr);
+                if (! empty($block_attributes['title'])) {
                     $secho .= $titlenode;
-                case 'REST':
-                    // Block displayed via REST
-                    // more includes possible when more intances of the block are on the same page.
-                    require self::getLayoutPath($block_attributes['sib_layout']);
-                    // self::display_block($block_attributes, $secho);
-                    break;
-                case 'rest_ph':
-                    // Placeholder starting point for REST processing display of block.
-                    $wrapperattr = 'class="wp-block-simplegoogleicalenderwidget-simple-ical-block"'; // hardcoded untill (is_wp_version_compatible('5.6')) ? get_block_wrapper_attributes() : '';
-                    try {
-                        self::update_rest_attrs($block_attributes);
-                    } catch (\Exception $e) {
-                        $secho .= '<p>Caught exception: ' . $e->getMessage() . "</p>\n";
-                        Log::log(Log::WARNING, 'Attributes not saved ' . 'Caught exception: ' . $e->getMessage());
-                    }
-                    require self::getLayoutPath('rest_ph/rest_client_placeholder');
-                    break;
-                case 'block':
-                case 'ssr':
-                    // Block rendered serverside, or in admin via serversiderenderer
-                    $wrapperattr = 'class="wp-block-simplegoogleicalenderwidget-simple-ical-block"'; // hardcoded untill (is_wp_version_compatible('5.6')) ? get_block_wrapper_attributes() : '';
-                    $secho .= sprintf($block_attributes['before_widget'], ($block_attributes['anchorId'] . '" data-sib-id="' . $block_attributes['sibid']), $wrapperattr);
-                    if (! empty($block_attributes['title'])) {
-                        $secho .= $titlenode;
-                    }
-                    // more includes possible when more intances of the block are on the same page.
-                    require self::getLayoutPath($block_attributes['sib_layout']);
-                    $secho .= $block_attributes['after_widget'];
-                    break;
-                default:
-                    $secho .= "<!-- unknown wptype:" . $block_attributes['wptype'] . "-->" . PHP_EOL;
+                }
+                // more includes possible when more intances of the block are on the same page.
+                require self::getLayoutPath($block_attributes['sib_layout']);
+                $secho .= $block_attributes['after_widget'];
+                break;
+            case 'REST':
+                if (! empty($block_attributes['title'])) {
+                    $secho .= $titlenode;
+                }
+            case 'rest_ph':
+                // more includes possible when more intances of the block are on the same page.
+                require self::getLayoutPath($block_attributes['sib_layout']);
+                break;
+            default:
+                $secho .= "<!-- unknown wptype:" . $block_attributes['wptype'] . "-->" . PHP_EOL;
+        }
+        return $secho;
+    }
+    /**
+     * Render the placeholder content of the for the block ( was case 'rest_ph':)
+
+     *
+     * see
+     *
+     * @param array $block_attributes
+     *            the block attributes (that are changed from default therefore first merged with defaults.)
+     * @param array $content
+     *            as saved in post by save in ...block.js
+     * @param object $block
+     *            the block that is rendered
+     * @return string HTML to render for the block (frontend)
+     */
+    static function render_ph_block($block_attributes, $content = null, $block = null)
+    {
+            // Placeholder starting point for REST processing display of block.
+            $secho = '';
+            try {
+                self::update_rest_attrs($block_attributes);
+            } catch (\Exception $e) {
+                $secho .= '<p>Caught exception: ' . $e->getMessage() . "</p>\n";
+                Log::log(Log::WARNING, 'Attributes not saved ' . 'Caught exception: ' . $e->getMessage());
             }
+            $block_attributes['sib_layout'] = 'rest_ph/rest_client_placeholder';
+//            $block_attributes['title'] = '';
+            $block_attributes['wptype'] = 'rest_ph';
+            $secho .= self::render_block($block_attributes);
             return $secho;
     }
-
+    
     /**
      * In this function we are searching for (an override) template file (also called layout) in the theme etc or default in the plugin
      * It searches for the template file within the SIB_SLU ('simple-google-calendar-widget') directory, checking the following locations in order:
